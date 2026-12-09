@@ -40,11 +40,23 @@ DATA_DIR = BASE_DIR / "data"
 COVERS_DIR = DATA_DIR / "covers"
 DB_PATH = DATA_DIR / "library.json"
 
-DEFAULT_FOLDERS = [
-    str(Path.home() / "Downloads"),
-    r"C:\Users\Administrator\Desktop\Seagate Expansion Drive\backup\movies",
-    r"C:\Users\Administrator\Desktop\localdiskD",
-]
+def _default_folders():
+    """Sensible per-platform media locations (used for a fresh database)."""
+    home = Path.home()
+    if os.name == "nt":
+        return [
+            str(home / "Downloads"),
+            r"C:\Users\Administrator\Desktop\Seagate Expansion Drive\backup\movies",
+            r"C:\Users\Administrator\Desktop\localdiskD",
+        ]
+    # Linux (Arch) / macOS: only include folders that conventionally exist.
+    cands = [home / "Downloads", home / "Videos", home / "Movies",
+             home / "Videos" / "Movies", home / "Videos" / "Series"]
+    out = [str(p) for p in cands if p.exists()]
+    return out or [str(home)]
+
+
+DEFAULT_FOLDERS = _default_folders()
 
 VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm",
              ".m4v", ".mpg", ".mpeg", ".ts", ".m2ts", ".divx", ".ogv"}
@@ -131,25 +143,52 @@ OMDB_API_KEY = _clean_key(os.getenv("OMDB_API_KEY"))
 GROQ_API_KEY = _clean_key(os.getenv("GROQ_API_KEY") or os.getenv("groq_api"))
 
 
-def vlc_exe():
-    """Return a usable VLC executable path, or None."""
+def _vlc_command():
+    """Return the command prefix to launch VLC as a list, or None."""
     p = _clean_key(os.getenv("VLC_PATH"))
     if p and Path(p).exists():
-        return p
-    for c in (r"C:\Program Files\VideoLAN\VLC\vlc.exe",
-              r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"):
-        if Path(c).exists():
-            return c
-    return shutil.which("vlc")
+        return [p]
+    if os.name == "nt":
+        for c in (r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+                  r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"):
+            if Path(c).exists():
+                return [c]
+    else:
+        home = Path.home()
+        for c in ("/usr/bin/vlc", "/usr/local/bin/vlc", "/snap/bin/vlc",
+                  "/var/lib/flatpak/exports/bin/org.videolan.VLC",
+                  str(home / ".local/share/flatpak/exports/bin/org.videolan.VLC")):
+            if Path(c).exists():
+                return [c]
+    found = shutil.which("vlc")
+    if found:
+        return [found]
+    # Linux fallback: Flatpak install
+    if os.name != "nt" and shutil.which("flatpak"):
+        try:
+            r = subprocess.run(["flatpak", "info", "org.videolan.VLC"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=6)
+            if r.returncode == 0:
+                return ["flatpak", "run", "org.videolan.VLC"]
+        except Exception:
+            pass
+    return None
+
+
+def vlc_exe():
+    """Return a usable VLC executable path, or None."""
+    cmd = _vlc_command()
+    return cmd[0] if cmd else None
 
 
 def play_in_vlc(path, fullscreen=False):
     """Open a file in VLC. Returns (ok, message)."""
-    vlc = vlc_exe()
-    if not vlc:
+    cmd = _vlc_command()
+    if not cmd:
         return False, "VLC not found"
     try:
-        args = [vlc, "--started-from-file"]
+        args = list(cmd) + ["--started-from-file"]
         if fullscreen:
             args.append("--fullscreen")
         args.append(str(path))
@@ -162,7 +201,13 @@ def play_in_vlc(path, fullscreen=False):
 def open_default(path):
     """Open with the OS default player (used when VLC is unavailable)."""
     try:
-        os.startfile(str(path))
+        if os.name == "nt":
+            os.startfile(str(path))
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True, "default player"
     except Exception as e:
         return False, str(e)
@@ -632,7 +677,8 @@ def load():
     """Return the saved database, or None if there is no cache yet."""
     if DB_PATH.exists():
         try:
-            return json.loads(DB_PATH.read_text(encoding="utf-8"))
+            # utf-8-sig tolerates a BOM written by editors/older tools.
+            return json.loads(DB_PATH.read_text(encoding="utf-8-sig"))
         except Exception:
             return None
     return None

@@ -13,6 +13,7 @@ import os
 import sys
 import json
 import threading
+import subprocess
 import webbrowser
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -91,9 +92,20 @@ THEMES = {
 }
 THEME_LABELS = [("dark", "Dark"), ("light", "Light"), ("aqua", "Aqua Blue"), ("glow", "Glow")]
 
-HEAD = "Bahnschrift"
-BODY = "Segoe UI"
-MONO = "Consolas"
+if sys.platform.startswith("win"):
+    HEAD = "Bahnschrift"
+    BODY = "Segoe UI"
+    MONO = "Consolas"
+elif sys.platform == "darwin":
+    HEAD = "Helvetica Neue"
+    BODY = "Helvetica"
+    MONO = "Menlo"
+else:
+    # Linux / Arch: DejaVu ships with virtually every distro; Tk falls back
+    # gracefully if a family is missing.
+    HEAD = "DejaVu Sans"
+    BODY = "DejaVu Sans"
+    MONO = "DejaVu Sans Mono"
 
 # display defaults - every one of these is adjustable from the Settings panel
 CARD_W, CARD_H = 360, 210          # bigger, slightly rectangular card
@@ -248,7 +260,13 @@ def open_folder(path):
     if not target.exists():
         return False, "Folder not found"
     try:
-        os.startfile(str(target))
+        if os.name == "nt":
+            os.startfile(str(target))
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(target)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True, "Opened"
     except Exception as e:
         return False, str(e)
@@ -281,16 +299,23 @@ class App(ctk.CTk):
         self._drag_offset = (0, 0)
         self._resize_dir = None
         self._resize_start = None
+        # Custom frameless chrome is only reliable on Windows. On Linux/macOS
+        # (X11, Wayland, Aqua) keep native window decorations instead.
+        self._custom_chrome = (os.name == "nt")
+        self._icon_img = None
 
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self.render_content())
 
         self._load_icon()
         self._apply_custom_titlebar()
+        self._show_intro()
+        self.update_idletasks()
         self._build_ui()
         self._bind_resize()
         self.after(60, self._fade_in)
         self.after(250, self._startup)
+        self.after(700, self._hide_intro)
 
     # ------------------------------------------------------------------ icon
     def _load_icon(self):
@@ -300,13 +325,23 @@ class App(ctk.CTk):
             for ico in (base / "movie.ico", ASSETS / "movie.ico"):
                 if ico.exists():
                     self._ico_path = str(ico)
-                    self.iconbitmap(self._ico_path)
+                    if os.name == "nt":
+                        self.iconbitmap(self._ico_path)
+                    else:
+                        # Tk on Linux has no .ico window-icon support; convert
+                        # the embedded PNG-in-ICO to a PhotoImage.
+                        im = Image.open(ico).convert("RGBA")
+                        im.thumbnail((64, 64))
+                        self._icon_img = ImageTk.PhotoImage(im)
+                        self.iconphoto(True, self._icon_img)
                     break
         except Exception:
             self._ico_path = None
 
     # -------------------------------------------------------------- window
     def _apply_custom_titlebar(self):
+        if not self._custom_chrome:
+            return
         try:
             self.overrideredirect(True)
         except Exception:
@@ -419,6 +454,12 @@ class App(ctk.CTk):
         self.geometry(f"+{event.x_root - self._drag_offset[0]}+{event.y_root - self._drag_offset[1]}")
 
     def _minimize(self):
+        if not self._custom_chrome:
+            try:
+                self.iconify()
+            except Exception:
+                pass
+            return
         self.overrideredirect(False)
         self.iconify()
 
@@ -437,11 +478,25 @@ class App(ctk.CTk):
     def _toggle_maximize(self):
         if not self._maximized:
             self._normal_geo = self.geometry()
-            self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
+            try:
+                if os.name == "nt" and not self._custom_chrome:
+                    self.state("zoomed")
+                else:
+                    self.geometry(f"{self.winfo_screenwidth()}x"
+                                  f"{self.winfo_screenheight()}+0+0")
+            except Exception:
+                self.geometry(f"{self.winfo_screenwidth()}x"
+                              f"{self.winfo_screenheight()}+0+0")
             self._maximized = True
         else:
-            if self._normal_geo:
-                self.geometry(self._normal_geo)
+            try:
+                if os.name == "nt" and not self._custom_chrome:
+                    self.state("normal")
+                elif self._normal_geo:
+                    self.geometry(self._normal_geo)
+            except Exception:
+                if self._normal_geo:
+                    self.geometry(self._normal_geo)
             self._maximized = False
 
     def _close_app(self):
@@ -449,6 +504,8 @@ class App(ctk.CTk):
 
     # -------------------------------------------------------------- resizing
     def _bind_resize(self):
+        if not self._custom_chrome:
+            return  # native window manager handles resizing on Linux/macOS
         self._resize_margin = 10
         self.bind_all("<Motion>", self._on_resize_motion, add="+")
         self.bind_all("<ButtonPress-1>", self._start_resize, add="+")
@@ -701,8 +758,9 @@ class App(ctk.CTk):
                                   count=len(movies), tint="movie", open_=True)
         mg = {}
         for m in movies:
-            g = (m.get("genres") or ["Uncategorized"])[0]
-            mg[g] = mg.get(g, 0) + 1
+            for g in (m.get("genres") or ["Uncategorized"]):
+                if g:
+                    mg[g] = mg.get(g, 0) + 1
         if mg:
             for g in sorted(mg):
                 self._nav_leaf(mchild, f"mg::{g}", g, count=mg[g], tint="movie", indent=1)
@@ -848,6 +906,9 @@ class App(ctk.CTk):
                 c.yview_scroll(int(-1 * (event.delta / 120)) or -1, "units")
             except Exception:
                 pass
+
+        # On Linux, CustomTkinter already installs <Button-4>/<Button-5> wheel
+        # bindings; only add the Windows-style <MouseWheel> handler here.
         self.bind_all("<MouseWheel>", on_wheel, add="+")
 
     def _on_scroll_configure(self, _e=None):
@@ -1113,7 +1174,16 @@ class App(ctk.CTk):
     # ------------------------------------------------------- genre strip
     def _genre_counts(self):
         counts = {}
-        for it in list(self.db.get("movies", [])) + list(self.db.get("series", [])):
+        kind = self.filter[0]
+        movies = list(self.db.get("movies", []))
+        series = list(self.db.get("series", []))
+        if kind in ("movies", "movie_genre"):
+            items = movies
+        elif kind in ("series", "series_genre", "show", "season"):
+            items = series
+        else:
+            items = movies + series
+        for it in items:
             for g in (it.get("genres") or []):
                 if g:
                     counts[g] = counts.get(g, 0) + 1
@@ -1268,11 +1338,29 @@ class App(ctk.CTk):
         canvas.create_image(0, 0, anchor="nw", image=self._hero_photo)
 
     # -------------------------------------------------------------- images
+    def _resolve_cover_path(self, path):
+        if not path:
+            return ""
+        p = Path(path)
+        if p.exists():
+            return str(p)
+        # Heal stale absolute paths from a moved/old install by matching filename.
+        name = p.name
+        for base in (getattr(scanner, "COVERS_DIR", None), APP_DIR / "data" / "covers",
+                     ROOT / "movie_library" / "data" / "covers"):
+            if not base:
+                continue
+            cand = Path(base) / name
+            if cand.exists():
+                return str(cand)
+        return ""
+
     def _load_cover_img(self, path, w, h, name=""):
         img = None
-        if path and Path(path).exists():
+        resolved = self._resolve_cover_path(path)
+        if resolved:
             try:
-                src = Image.open(path).convert("RGB")
+                src = Image.open(resolved).convert("RGB")
                 iw, ih = src.size
                 if iw / ih <= w / h:
                     # portrait / square poster -> blurred backdrop + framed poster
@@ -1535,6 +1623,14 @@ class App(ctk.CTk):
 
     # -------------------------------------------------------------- startup
     def _fade_in(self):
+        # Window alpha is unreliable on some Linux/X11 + Wayland compositors;
+        # skip the effect there instead of risking an invisible window.
+        if os.name != "nt":
+            try:
+                self.attributes("-alpha", 1.0)
+            except Exception:
+                pass
+            return
         try:
             self.attributes("-alpha", 0.0)
         except Exception:
@@ -1543,11 +1639,76 @@ class App(ctk.CTk):
         def step(a=0.0):
             a += 0.09
             if a >= 1.0:
-                self.attributes("-alpha", 1.0)
+                try:
+                    self.attributes("-alpha", 1.0)
+                except Exception:
+                    pass
                 return
-            self.attributes("-alpha", a)
+            try:
+                self.attributes("-alpha", a)
+            except Exception:
+                return
             self.after(16, lambda: step(a))
         step(0.0)
+
+    def _show_intro(self):
+        """Netflix-style intro splash so the UI can load behind it."""
+        self._intro = ctk.CTkFrame(self, fg_color="#050508", corner_radius=0)
+        self._intro.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self._intro.lift()
+        inner = ctk.CTkFrame(self._intro, fg_color="transparent")
+        inner.place(relx=0.5, rely=0.5, anchor="center")
+        badge = ctk.CTkFrame(inner, width=74, height=74, corner_radius=20, fg_color=ACCENT)
+        badge.pack()
+        badge.pack_propagate(False)
+        ctk.CTkLabel(badge, text="\u25b6", text_color="#ffffff",
+                     font=(BODY, 30, "bold")).place(relx=0.5, rely=0.52, anchor="center")
+        self._intro_title = ctk.CTkLabel(inner, text="MOVIES & SERIES",
+                                         text_color="#f2f2f6", font=(HEAD, 34, "bold"))
+        self._intro_title.pack(pady=(22, 4))
+        ctk.CTkLabel(inner, text="YOUR PERSONAL LIBRARY",
+                     text_color=ACCENT2, font=(MONO, 11, "bold")).pack()
+        self._intro_bar = ctk.CTkProgressBar(inner, width=260, height=4, corner_radius=2,
+                                             progress_color=ACCENT, fg_color="#1a1a24")
+        self._intro_bar.pack(pady=(28, 0))
+        self._intro_bar.set(0.05)
+        self._intro_pulse(0)
+
+    def _intro_pulse(self, step=0):
+        if not getattr(self, "_intro", None) or not self._intro.winfo_exists():
+            return
+        # animate progress while real UI loads behind
+        p = min(0.92, 0.08 + step * 0.06)
+        try:
+            self._intro_bar.set(p)
+        except Exception:
+            return
+        if step < 12:
+            self.after(120, lambda: self._intro_pulse(step + 1))
+
+    def _hide_intro(self):
+        intro = getattr(self, "_intro", None)
+        if not intro or not intro.winfo_exists():
+            return
+        def fade(a=1.0):
+            if not intro.winfo_exists():
+                return
+            a -= 0.08
+            if a <= 0.05:
+                try:
+                    intro.destroy()
+                except Exception:
+                    pass
+                self._intro = None
+                return
+            # fade by blending via fg color steps (Tkinter frames don't support alpha)
+            # so just shrink/destroy quickly after a short hold
+            self.after(30, lambda: fade(a))
+        try:
+            self._intro_bar.set(1.0)
+        except Exception:
+            pass
+        self.after(350, lambda: fade(1.0))
 
     def run(self):
         self.mainloop()

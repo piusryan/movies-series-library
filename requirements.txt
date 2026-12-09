@@ -1,0 +1,5 @@
+customtkinter>=5.2
+pillow>=9.0
+python-dotenv>=1.0
+requests>=2.28
+imageio-ffmpeg>=0.4
