@@ -1,0 +1,30 @@
+# ---- secrets & local configuration ----
+.env
+.env.*
+!.env.example
+src/.env
+src/settings.json
+
+# ---- scanned library data (personal media paths + covers) ----
+movie_library/data/
+dist/
+build/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---- PyInstaller ----
+*.spec
+
+# ---- OS / editor junk ----
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log
