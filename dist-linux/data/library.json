@@ -1,0 +1,164 @@
+{
+  "generated_at": "2026-12-10T14:59:31",
+  "settings": {
+    "folders": [
+      "C:\\Users\\Administrator\\Downloads",
+      "C:\\Users\\Administrator\\Desktop\\Seagate Expansion Drive\\backup\\movies",
+      "C:\\Users\\Administrator\\Desktop\\localdiskD",
+      "/home/pius"
+    ],
+    "min_duration_min": 5.0,
+    "series_episode_max": 75.0,
+    "hidden": []
+  },
+  "movies": [],
+  "series": [
+    {
+      "id": "loki",
+      "title": "Loki",
+      "year": 2021,
+      "cover": "/home/pius/Downloads/moviesseries library/dist-linux/data/covers/579a0b5e7d9b89bd.jpg",
+      "path": "/home/pius/Downloads",
+      "episodes": [
+        {
+          "title": "Ouroboros",
+          "path": "/home/pius/Downloads/Loki.S02E01.Ouroboros.1080p.JHS.WEB-DL.MULTi.DDP5.1.Atmos.H.265-PMi-XDMovies.mkv",
+          "season": 2,
+          "episode": 1,
+          "size": 2231050665,
+          "duration_min": 45.31,
+          "added": "2026-12-10 14:59:28"
+        }
+      ],
+      "season_count": 1,
+      "episode_count": 1,
+      "duration_min": 45.31,
+      "overview": "The mercurial villain Loki resumes his role as the God of Mischief in a new series that takes place after the events of “Avengers: Endgame.”",
+      "genres": [
+        "Action",
+        "Adventure",
+        "Fantasy"
+      ],
+      "rating": 8.2
+    },
+    {
+      "id": "moonknight",
+      "title": "Moon Knight",
+      "year": 2022,
+      "cover": "/home/pius/Downloads/moviesseries library/dist-linux/data/covers/fc04ef69c83fbb3d.jpg",
+      "path": "/home/pius/Desktop/moon",
+      "episodes": [
+        {
+          "title": "720p 10bit DSNP WEBRip x265 10bit",
+          "path": "/home/pius/Desktop/moon/Moon Knight (2022) S01E01 720p 10bit DSNP WEBRip x265 10bit .mkv",
+          "season": 1,
+          "episode": 1,
+          "size": 550221605,
+          "duration_min": 45.54,
+          "added": "2026-12-10 14:59:28"
+        },
+        {
+          "title": "720p 10bit DSNP WEBRip x265 10bit",
+          "path": "/home/pius/Desktop/moon/Moon Knight (2022) S01E02 720p 10bit DSNP WEBRip x265 10bit .mkv",
+          "season": 1,
+          "episode": 2,
+          "size": 640573327,
+          "duration_min": 50.64,
+          "added": "2026-12-10 14:59:28"
+        },
+        {
+          "title": "720p 10bit DSNP WEBRip x265 10bit",
+          "path": "/home/pius/Desktop/moon/Moon Knight (2022) S01E03 720p 10bit DSNP WEBRip x265 10bit .mkv",
+          "season": 1,
+          "episode": 3,
+          "size": 596836124,
+          "duration_min": 50.42,
+          "added": "2026-12-10 14:59:28"
+        },
+        {
+          "title": "720p 10bit DSNP WEBRip x265 10bit",
+          "path": "/home/pius/Desktop/moon/Moon Knight (2022) S01E04 720p 10bit DSNP WEBRip x265 10bit .mkv",
+          "season": 1,
+          "episode": 4,
+          "size": 553011625,
+          "duration_min": 51.07,
+          "added": "2026-12-10 14:59:28"
+        },
+        {
+          "title": "720p 10bit DSNP WEBRip x265 10bit",
+          "path": "/home/pius/Desktop/moon/Moon Knight (2022) S01E05 720p 10bit DSNP WEBRip x265 10bit .mkv",
+          "season": 1,
+          "episode": 5,
+          "size": 525007917,
+          "duration_min": 47.26,
+          "added": "2026-12-10 14:59:28"
+        },
+        {
+          "title": "720p 10bit DSNP WEBRip x265 10bit",
+          "path": "/home/pius/Desktop/moon/Moon Knight (2022) S01E06 720p 10bit DSNP WEBRip x265 10bit .mkv",
+          "season": 1,
+          "episode": 6,
+          "size": 494636057,
+          "duration_min": 42.41,
+          "added": "2026-12-10 14:59:28"
+        }
+      ],
+      "season_count": 1,
+      "episode_count": 6,
+      "duration_min": 287.34,
+      "overview": "Steven Grant discovers he's been granted the powers of an Egyptian moon god. But he soon finds out that these newfound powers can be both a blessing and a curse to his troubled life.",
+      "genres": [
+        "Action",
+        "Adventure",
+        "Fantasy"
+      ],
+      "rating": 7.3
+    },
+    {
+      "id": "thefalconand",
+      "title": "The Falcon and The Winter Soldier",
+      "year": 2021,
+      "cover": "/home/pius/Downloads/moviesseries library/dist-linux/data/covers/c18e3c92e9716787.jpg",
+      "path": "/home/pius/Downloads",
+      "episodes": [
+        {
+          "title": "New World Order",
+          "path": "/home/pius/Downloads/The.Falcon.and.The.Winter.Soldier.S01E01.New.World.Order.1080p.JHS.WEB-DL.MULTi.DDP5.1.H.264-PMi-XDMovies.mkv",
+          "season": 1,
+          "episode": 1,
+          "size": 1584017989,
+          "duration_min": 47.32,
+          "added": "2026-12-10 14:59:28"
+        },
+        {
+          "title": "The Star-Spangled Man",
+          "path": "/home/pius/Downloads/The.Falcon.and.The.Winter.Soldier.S01E02.The.Star-Spangled.Man.1080p.JHS.WEB-DL.MULTi.DDP5.1.H.264-PMi-XDMovies.mkv",
+          "season": 1,
+          "episode": 2,
+          "size": 1591236188,
+          "duration_min": 47.47,
+          "added": "2026-12-10 14:59:28"
+        },
+        {
+          "title": "Power Broker",
+          "path": "/home/pius/Downloads/The.Falcon.and.The.Winter.Soldier.S01E03.Power.Broker.1080p.JHS.WEB-DL.MULTi.DDP5.1.H.264-PMi-XDMovies.mkv",
+          "season": 1,
+          "episode": 3,
+          "size": 1704785381,
+          "duration_min": 50.88,
+          "added": "2026-12-10 14:59:28"
+        }
+      ],
+      "season_count": 1,
+      "episode_count": 3,
+      "duration_min": 145.67,
+      "overview": "Following the events of 'Avengers: Endgame,' Sam Wilson/Falcon and Bucky Barnes/Winter Soldier team up in a global adventure that tests their abilities -- and their patience.",
+      "genres": [
+        "Action",
+        "Adventure",
+        "Drama"
+      ],
+      "rating": 7.1
+    }
+  ]
+}

@@ -49,7 +49,7 @@ python --version
 :: --- 2. Install / refresh dependencies ------------------------
 echo.
 echo [1/4] Installing dependencies (first run may take a moment)...
-python -m pip install --disable-pip-version-check --quiet pyinstaller customtkinter pillow python-dotenv requests imageio-ffmpeg
+python -m pip install --disable-pip-version-check --quiet pyinstaller PySide6 pillow python-dotenv requests imageio-ffmpeg
 if errorlevel 1 (
     echo [ERROR] Failed to install dependencies.
     goto :fail
@@ -77,7 +77,6 @@ python -m PyInstaller ^
     --distpath "%DIST%" ^
     --workpath "%WORK%" ^
     --specpath "%ROOT%" ^
-    --collect-all customtkinter ^
     --collect-all imageio_ffmpeg ^
     --hidden-import scanner ^
     --exclude-module torch ^

@@ -1,0 +1,14 @@
+{
+  "theme": "dark",
+  "card_w": 360,
+  "card_h": 210,
+  "card_gap": 16,
+  "hero_h": 340,
+  "upscale": 1.0,
+  "max_cols": 0,
+  "vlc_path": "",
+  "vlc_one_instance": true,
+  "vlc_resume": true,
+  "vlc_http_port": 47913,
+  "vlc_http_password": "f15fc7af565072a053bd7af5"
+}

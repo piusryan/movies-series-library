@@ -22,10 +22,15 @@ import os
 import re
 import sys
 import json
+import time
+import base64
 import shutil
 import hashlib
 import datetime
+import tempfile
+import threading
 import subprocess
+import urllib.request
 from pathlib import Path
 
 # --------------------------------------------------------------------------
@@ -39,6 +44,12 @@ else:
 DATA_DIR = BASE_DIR / "data"
 COVERS_DIR = DATA_DIR / "covers"
 DB_PATH = DATA_DIR / "library.json"
+RESUME_PATH = DATA_DIR / "resume.json"
+
+# resume / VLC http tracking state
+_RESUME_POLL_SECONDS = 5.0
+_resume_lock = threading.Lock()
+_resume_gen = 0
 
 def _default_folders():
     """Sensible per-platform media locations (used for a fresh database)."""
@@ -180,6 +191,7 @@ def _vlc_command():
         for c in ("/usr/bin/vlc", "/usr/local/bin/vlc", "/snap/bin/vlc",
                   "/var/lib/flatpak/exports/bin/org.videolan.VLC",
                   str(home / ".local/share/flatpak/exports/bin/org.videolan.VLC"),
+                  str(home / ".local/bin/vlc"), str(home / "bin/vlc"),
                   "/usr/bin/vlc-wrapper"):
             if Path(c).exists():
                 return [c]
@@ -197,6 +209,16 @@ def _vlc_command():
                     return ["flatpak", "run", "org.videolan.VLC"]
             except Exception:
                 pass
+        # Linux fallback: Snap install
+        if shutil.which("snap"):
+            try:
+                r = subprocess.run(["snap", "list", "vlc"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=6)
+                if r.returncode == 0:
+                    return ["snap", "run", "vlc"]
+            except Exception:
+                pass
     found = shutil.which("vlc")
     if found:
         return [found]
@@ -204,25 +226,222 @@ def _vlc_command():
 
 
 def vlc_exe():
-    """Return a usable VLC executable path, or None."""
+    """Return a usable VLC executable/command, or None."""
     cmd = _vlc_command()
-    return cmd[0] if cmd else None
+    if not cmd:
+        return None
+    return " ".join(cmd) if len(cmd) > 1 else cmd[0]
 
 
-def play_in_vlc(path, fullscreen=False):
+def vlc_probe(timeout=10):
+    """Verify VLC actually runs.
+
+    Returns (ok, path, detail) where detail is the version line or an error.
+    """
+    cmd = _vlc_command()
+    if not cmd:
+        return False, "", "VLC not found"
+    shown = " ".join(cmd)
+    try:
+        r = subprocess.run(list(cmd) + ["--version"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, timeout=timeout,
+                           creationflags=_CREATE_NO_WINDOW)
+        out = (r.stdout or "").strip()
+        first = next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
+        if r.returncode == 0 and first:
+            return True, shown, first
+        return False, shown, first or f"VLC exited with code {r.returncode}"
+    except Exception as e:
+        return False, shown, f"{shown}: {e}"
+
+
+# --------------------------------------------------------------------------
+# resume / continue watching
+# --------------------------------------------------------------------------
+def load_resume():
+    """Return the saved resume map (path -> {time, length, updated})."""
+    try:
+        if RESUME_PATH.exists():
+            data = json.loads(RESUME_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_resume(data):
+    try:
+        RESUME_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = RESUME_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(RESUME_PATH)
+    except Exception:
+        pass
+
+
+def set_resume_position(path, seconds, length=None):
+    key = str(path)
+    try:
+        seconds = max(0.0, float(seconds or 0))
+    except Exception:
+        return
+    with _resume_lock:
+        data = load_resume()
+        rec = data.get(key) or {}
+        rec["time"] = seconds
+        if length:
+            try:
+                rec["length"] = float(length)
+            except Exception:
+                pass
+        rec["updated"] = datetime.datetime.now().isoformat(timespec="seconds")
+        data[key] = rec
+        _save_resume(data)
+
+
+def clear_resume_position(path):
+    key = str(path)
+    with _resume_lock:
+        data = load_resume()
+        if key in data:
+            del data[key]
+            _save_resume(data)
+
+
+def get_resume_position(path):
+    """Seconds to resume a file at, or 0.0 when there is nothing to resume."""
+    rec = load_resume().get(str(path)) or {}
+    try:
+        t = float(rec.get("time") or 0)
+        length = float(rec.get("length") or 0)
+    except Exception:
+        return 0.0
+    if t < 5.0:
+        return 0.0
+    if length and t > length * 0.95:
+        clear_resume_position(path)
+        return 0.0
+    return t
+
+
+def _vlc_status(port, password, timeout=2.0):
+    """Read VLC's HTTP status.json (loopback only)."""
+    url = f"http://127.0.0.1:{int(port)}/requests/status.json"
+    req = urllib.request.Request(url)
+    token = base64.b64encode(f":{password}".encode("utf-8")).decode("ascii")
+    req.add_header("Authorization", "Basic " + token)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        payload = r.read().decode("utf-8", "replace")
+    return json.loads(payload or "{}")
+
+
+def _track_resume(path, port, password):
+    """Poll VLC's status page and remember the playback position of *path*."""
+    global _resume_gen
+    _resume_gen += 1
+    gen = _resume_gen
+
+    def run():
+        misses = 0
+        while gen == _resume_gen:
+            try:
+                data = _vlc_status(port, password)
+                misses = 0
+            except Exception:
+                # VLC may not be up yet, or was started without the http
+                # interface (e.g. already running in one-instance mode).
+                misses += 1
+                if misses >= 12:
+                    return
+                time.sleep(_RESUME_POLL_SECONDS)
+                continue
+            if gen != _resume_gen:
+                return
+            state = str(data.get("state") or "").lower()
+            try:
+                t = float(data.get("time") or 0)
+                length = float(data.get("length") or 0)
+            except Exception:
+                t, length = 0.0, 0.0
+            if state == "stopped":
+                if length and t >= length * 0.95:
+                    clear_resume_position(path)
+                elif t > 5:
+                    set_resume_position(path, t, length)
+                return
+            if t > 0:
+                set_resume_position(path, t, length)
+            time.sleep(_RESUME_POLL_SECONDS)
+
+    threading.Thread(target=run, daemon=True, name="vlc-resume").start()
+
+
+def _resume_playlist(path, seconds):
+    """Write a tiny m3u so VLC starts one item at a given time."""
+    try:
+        fd, name = tempfile.mkstemp(prefix="movie-lib-", suffix=".m3u")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("#EXTM3U\n")
+            f.write(f"#EXTVLCOPT:start-time={float(seconds):.1f}\n")
+            f.write(str(path) + "\n")
+        return name
+    except Exception:
+        return None
+
+
+def _cleanup_later(path, delay=90):
+    def run():
+        time.sleep(delay)
+        try:
+            os.unlink(path)
+        except Exception:
+            pass
+    threading.Thread(target=run, daemon=True).start()
+
+
+def play_in_vlc(path, fullscreen=False, one_instance=False, enqueue=False,
+                start_time=None, http_port=None, http_password="",
+                track_resume=True):
     """Open a file in VLC. Returns (ok, message)."""
     cmd = _vlc_command()
     if not cmd:
         return False, "VLC not found"
+    playlist = None
     try:
         args = list(cmd) + ["--started-from-file"]
+        if one_instance:
+            args.append("--one-instance")
+            if enqueue:
+                args.append("--playlist-enqueue")
         if fullscreen:
             args.append("--fullscreen")
-        args.append(str(path))
+        if http_port and http_password:
+            args += ["--extraintf", "http",
+                     "--http-host", "127.0.0.1",
+                     "--http-port", str(int(http_port)),
+                     "--http-password", str(http_password)]
+        target = str(path)
+        if start_time:
+            try:
+                if float(start_time) > 3:
+                    playlist = _resume_playlist(path, float(start_time))
+                    if playlist:
+                        target = playlist
+            except Exception:
+                playlist = None
+        args.append(target)
         subprocess.Popen(args, creationflags=_CREATE_NO_WINDOW)
-        return True, "VLC"
+    except FileNotFoundError:
+        return False, f"VLC not found at {cmd[0]}"
     except Exception as e:
-        return False, str(e)
+        return False, f"VLC found at {cmd[0]} but failed to launch: {e}"
+    if playlist:
+        _cleanup_later(playlist)
+    if track_resume and http_port and http_password:
+        _track_resume(path, http_port, http_password)
+    return True, "VLC"
 
 
 def open_default(path):
@@ -240,7 +459,8 @@ def open_default(path):
         return False, str(e)
 
 
-def play(path, prefer_vlc=True, fullscreen=False):
+def play(path, prefer_vlc=True, fullscreen=False, one_instance=False,
+         enqueue=False, resume=True, http_port=None, http_password=""):
     """Play a file, preferring VLC. Returns (ok, message)."""
     p = Path(path)
     if not p.exists():
@@ -248,7 +468,14 @@ def play(path, prefer_vlc=True, fullscreen=False):
     if prefer_vlc:
         cmd = _vlc_command()
         if cmd:
-            ok, msg = play_in_vlc(path, fullscreen=fullscreen)
+            start = get_resume_position(path) if resume else 0.0
+            ok, msg = play_in_vlc(
+                path, fullscreen=fullscreen,
+                one_instance=one_instance, enqueue=enqueue,
+                start_time=start or None,
+                http_port=http_port, http_password=http_password,
+                track_resume=bool(resume and http_port and http_password),
+            )
             if ok:
                 return ok, msg
             # VLC was found but failed to launch: report it (don't silently hide)
