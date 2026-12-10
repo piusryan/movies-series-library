@@ -143,11 +143,33 @@ OMDB_API_KEY = _clean_key(os.getenv("OMDB_API_KEY"))
 GROQ_API_KEY = _clean_key(os.getenv("GROQ_API_KEY") or os.getenv("groq_api"))
 
 
+_VLC_OVERRIDE = ""
+
+
+def set_vlc_path(path):
+    """Set a manual VLC executable/command path (or empty to auto-detect)."""
+    global _VLC_OVERRIDE
+    _VLC_OVERRIDE = _clean_key(path)
+
+
+def get_vlc_path_setting():
+    return _VLC_OVERRIDE
+
+
 def _vlc_command():
     """Return the command prefix to launch VLC as a list, or None."""
-    p = _clean_key(os.getenv("VLC_PATH"))
-    if p and Path(p).exists():
-        return [p]
+    p = _clean_key(_VLC_OVERRIDE) or _clean_key(os.getenv("VLC_PATH"))
+    if p:
+        # allow a flatpak command string like: flatpak run org.videolan.VLC
+        if " " in p and not Path(p).exists():
+            parts = p.split()
+            if parts and (shutil.which(parts[0]) or Path(parts[0]).exists()):
+                return parts
+        if Path(p).exists():
+            return [p]
+        found = shutil.which(p)
+        if found:
+            return [found]
     if os.name == "nt":
         for c in (r"C:\Program Files\VideoLAN\VLC\vlc.exe",
                   r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"):
@@ -157,22 +179,27 @@ def _vlc_command():
         home = Path.home()
         for c in ("/usr/bin/vlc", "/usr/local/bin/vlc", "/snap/bin/vlc",
                   "/var/lib/flatpak/exports/bin/org.videolan.VLC",
-                  str(home / ".local/share/flatpak/exports/bin/org.videolan.VLC")):
+                  str(home / ".local/share/flatpak/exports/bin/org.videolan.VLC"),
+                  "/usr/bin/vlc-wrapper"):
             if Path(c).exists():
                 return [c]
+        for name in ("vlc", "cvlc"):
+            found = shutil.which(name)
+            if found:
+                return [found]
+        # Linux fallback: Flatpak install
+        if shutil.which("flatpak"):
+            try:
+                r = subprocess.run(["flatpak", "info", "org.videolan.VLC"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=6)
+                if r.returncode == 0:
+                    return ["flatpak", "run", "org.videolan.VLC"]
+            except Exception:
+                pass
     found = shutil.which("vlc")
     if found:
         return [found]
-    # Linux fallback: Flatpak install
-    if os.name != "nt" and shutil.which("flatpak"):
-        try:
-            r = subprocess.run(["flatpak", "info", "org.videolan.VLC"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=6)
-            if r.returncode == 0:
-                return ["flatpak", "run", "org.videolan.VLC"]
-        except Exception:
-            pass
     return None
 
 
@@ -219,9 +246,14 @@ def play(path, prefer_vlc=True, fullscreen=False):
     if not p.exists():
         return False, "File not found"
     if prefer_vlc:
-        ok, msg = play_in_vlc(path, fullscreen=fullscreen)
-        if ok:
-            return ok, msg
+        cmd = _vlc_command()
+        if cmd:
+            ok, msg = play_in_vlc(path, fullscreen=fullscreen)
+            if ok:
+                return ok, msg
+            # VLC was found but failed to launch: report it (don't silently hide)
+            return False, f"VLC failed to start: {msg}"
+        return False, "VLC not found. Set VLC path in Settings or install VLC."
     return open_default(path)
 
 

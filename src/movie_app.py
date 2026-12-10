@@ -118,6 +118,7 @@ DEFAULT_SETTINGS = {
     "theme": "dark",
     "card_w": CARD_W, "card_h": CARD_H, "card_gap": CARD_GAP,
     "hero_h": HERO_H, "upscale": UPSCALE, "max_cols": MAX_COLS,
+    "vlc_path": "",
 }
 # keep settings next to the .exe when frozen, otherwise beside the source
 _SETTINGS_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else APP_DIR
@@ -280,6 +281,7 @@ class App(ctk.CTk):
         self.settings = load_app_settings()
         apply_theme(self.settings.get("theme", "dark"))
         apply_display(self.settings)
+        scanner.set_vlc_path(self.settings.get("vlc_path", ""))
         super().__init__(fg_color=BG)
         self.title("Movies & Series Library")
         self.geometry("1400x880")
@@ -624,7 +626,13 @@ class App(ctk.CTk):
             sb, text="\u2699   Settings", height=42, corner_radius=12, anchor="w",
             fg_color=CARD, hover_color=CARD2, border_width=1, border_color=LINE,
             text_color=TEXT, font=F(13, "bold"), command=self.open_settings)
-        self.settings_btn.pack(fill="x", padx=14, pady=(0, 10))
+        self.settings_btn.pack(fill="x", padx=14, pady=(0, 8))
+
+        self.add_folder_btn = ctk.CTkButton(
+            sb, text="+   Add Folder", height=42, corner_radius=12, anchor="w",
+            fg_color=CARD, hover_color=CARD2, border_width=1, border_color=LINE,
+            text_color=TEXT, font=F(13, "bold"), command=self.add_folder)
+        self.add_folder_btn.pack(fill="x", padx=14, pady=(0, 10))
 
         self._nav_area = ctk.CTkScrollableFrame(
             sb, fg_color="transparent", corner_radius=0,
@@ -968,6 +976,13 @@ class App(ctk.CTk):
 
     # -------------------------------------------------------------- scanning
     def _startup(self):
+        if not scanner.vlc_exe():
+            self.use_vlc = False
+            try:
+                self.vlc_btn.configure(fg_color=CARD2, text_color=SUBTLE)
+            except Exception:
+                pass
+            self.toast("VLC not found - set VLC path in Settings")
         if not (self.db.get("movies") or self.db.get("series")):
             self.scan_now()
 
@@ -1002,7 +1017,7 @@ class App(ctk.CTk):
 
     def _toggle_vlc(self):
         if not scanner.vlc_exe():
-            self.toast("VLC not found - using the default player", error=True)
+            self.toast("VLC not found - set VLC path in Settings", error=True)
             return
         self.use_vlc = not self.use_vlc
         self.vlc_btn.configure(fg_color=ACCENT if self.use_vlc else CARD2,
@@ -1042,6 +1057,8 @@ class App(ctk.CTk):
         save_app_settings(self.settings)
         apply_theme(self.settings.get("theme", "dark"))
         apply_display(self.settings)
+        scanner.set_vlc_path(self.settings.get("vlc_path", ""))
+        self.use_vlc = bool(scanner.vlc_exe())
         self._img_cache.clear()
         self._rebuild_ui()
 
@@ -1542,6 +1559,13 @@ class App(ctk.CTk):
         ok, msg = scanner.play(path, prefer_vlc=self.use_vlc)
         if not ok:
             self.toast("Can't play: " + msg, error=True)
+            if self.use_vlc:
+                # fallback to system default so the file can still open
+                ok2, msg2 = scanner.open_default(path)
+                if ok2:
+                    self.toast("Opened with default player instead")
+                else:
+                    self.toast("Default player also failed: " + msg2, error=True)
 
     def open_detail(self, item, kind):
         if getattr(self, "detail_overlay", None) is None:
@@ -1999,6 +2023,66 @@ class SettingsWindow(ctk.CTkToplevel):
                           command=lambda k=key: self._set_theme(k)).pack(
                 side="left", expand=True, fill="x", padx=4)
 
+        # scan folders --------------------------------------------------
+        self._section(body, "SCAN FOLDERS")
+        fwrap = ctk.CTkFrame(body, fg_color="transparent")
+        fwrap.pack(fill="x", padx=8, pady=(0, 4))
+        folders = []
+        try:
+            db = self.app.db if isinstance(getattr(self.app, "db", None), dict) else scanner.load() or scanner.empty_db()
+            folders = list(db.get("settings", {}).get("folders", []))
+        except Exception:
+            folders = []
+        if not folders:
+            ctk.CTkLabel(fwrap, text="No folders configured.", text_color=MUTED, font=F(11),
+                         anchor="w").pack(fill="x", padx=4, pady=4)
+        for folder in folders:
+            row = ctk.CTkFrame(fwrap, fg_color=CARD, corner_radius=10, border_width=1, border_color=LINE)
+            row.pack(fill="x", pady=3)
+            exists = Path(folder).exists()
+            dot = ctk.CTkLabel(row, text="\u25cf", text_color=ACCENT2 if exists else DANGER,
+                               font=(BODY, 10), width=20)
+            dot.pack(side="left", padx=(10, 2), pady=8)
+            ctk.CTkLabel(row, text=folder, text_color=TEXT if exists else MUTED, font=(MONO, 10),
+                         anchor="w").pack(side="left", fill="x", expand=True, padx=4, pady=8)
+            ctk.CTkButton(row, text="Remove", width=72, height=30, corner_radius=8,
+                          fg_color=CARD2, hover_color=BTN2_HI, text_color=TEXT,
+                          font=F(10, "bold"),
+                          command=lambda p=folder: self._remove_folder(p)).pack(side="right", padx=8, pady=6)
+        arow = ctk.CTkFrame(body, fg_color="transparent")
+        arow.pack(fill="x", padx=8, pady=(4, 0))
+        ctk.CTkButton(arow, text="+  Add Folder", height=38, corner_radius=10,
+                      fg_color=ACCENT, hover_color=ACCENT_HI, text_color="#ffffff",
+                      font=F(11, "bold"), command=self._add_folder).pack(side="left")
+        ctk.CTkLabel(arow, text="Add folders then run SCAN to index them.", text_color=SUBTLE,
+                     font=F(10)).pack(side="left", padx=10)
+
+        # vlc ------------------------------------------------------------
+        self._section(body, "VLC PLAYER (LINUX/WINDOWS)")
+        vwrap = ctk.CTkFrame(body, fg_color="transparent")
+        vwrap.pack(fill="x", padx=8, pady=(0, 4))
+        detected = scanner.vlc_exe() or ""
+        status = f"Detected: {detected}" if detected else "Not detected. Install VLC or set path manually."
+        self._vlc_status_lbl = ctk.CTkLabel(vwrap, text=status,
+                                            text_color=ACCENT2 if detected else DANGER,
+                                            font=(MONO, 10), anchor="w", wraplength=500, justify="left")
+        self._vlc_status_lbl.pack(fill="x", padx=4, pady=(0, 6))
+        vrow = ctk.CTkFrame(vwrap, fg_color="transparent")
+        vrow.pack(fill="x")
+        self.vlc_var = tk.StringVar(value=str(self.work.get("vlc_path", "")))
+        self.vlc_entry = ctk.CTkEntry(vrow, textvariable=self.vlc_var, height=38,
+                                      fg_color=SEARCH, border_color=LINE, text_color=TEXT,
+                                      placeholder_text="Auto-detect (or enter /usr/bin/vlc, flatpak run org.videolan.VLC)")
+        self.vlc_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(vrow, text="Browse", width=84, height=38, corner_radius=10,
+                      fg_color=CARD, hover_color=CARD2, border_width=1, border_color=LINE,
+                      text_color=TEXT, font=F(11, "bold"),
+                      command=self._browse_vlc).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(vrow, text="Auto", width=70, height=38, corner_radius=10,
+                      fg_color=CARD, hover_color=CARD2, border_width=1, border_color=LINE,
+                      text_color=TEXT, font=F(11, "bold"),
+                      command=self._autodetect_vlc).pack(side="left")
+
         # card size & resolution ---------------------------------------
         self._section(body, "CARD SIZE & RESOLUTION")
         rrow = ctk.CTkFrame(body, fg_color="transparent")
@@ -2045,6 +2129,7 @@ class SettingsWindow(ctk.CTkToplevel):
             "card_w": self.w_var.get(), "card_h": self.h_var.get(),
             "card_gap": self.gap_var.get(), "hero_h": self.hero_var.get(),
             "upscale": self.up_var.get() / 100.0, "max_cols": self.cols_var.get(),
+            "vlc_path": (self.vlc_var.get() or "").strip() if hasattr(self, "vlc_var") else self.work.get("vlc_path", ""),
         })
         return dict(self.work)
 
@@ -2059,6 +2144,51 @@ class SettingsWindow(ctk.CTkToplevel):
         h = max(80, int(round(w / ratio)))
         self.h_var.set(h)
         self._set_slider("h", h)
+
+    def _add_folder(self):
+        folder = filedialog.askdirectory(title="Select a folder with movies / series", parent=self)
+        if not folder:
+            return
+        db = self.app.db if isinstance(getattr(self.app, "db", None), dict) else scanner.load() or scanner.empty_db()
+        folders = db.setdefault("settings", {}).setdefault("folders", list(scanner.DEFAULT_FOLDERS))
+        if folder not in folders:
+            folders.append(folder)
+            scanner.save(db)
+            self.app.db = scanner.load() or db
+            self.app._rebuild_tree()
+            self.app.toast("Folder added  -  run SCAN to index it")
+        else:
+            self.app.toast("Folder already added")
+        self._collect()
+        self._build()
+
+    def _remove_folder(self, folder):
+        db = self.app.db if isinstance(getattr(self.app, "db", None), dict) else scanner.load() or scanner.empty_db()
+        folders = db.setdefault("settings", {}).setdefault("folders", list(scanner.DEFAULT_FOLDERS))
+        if folder in folders:
+            folders.remove(folder)
+            scanner.save(db)
+            self.app.db = scanner.load() or db
+            self.app._rebuild_tree()
+            self.app.toast("Folder removed  -  run SCAN to refresh")
+        self._collect()
+        self._build()
+
+    def _browse_vlc(self):
+        p = filedialog.askopenfilename(title="Select VLC executable", parent=self)
+        if p:
+            self.vlc_var.set(p)
+            self._collect()
+
+    def _autodetect_vlc(self):
+        self.vlc_var.set("")
+        self._collect()
+        scanner.set_vlc_path("")
+        found = scanner.vlc_exe() or ""
+        self._vlc_status_lbl.configure(
+            text=(f"Detected: {found}" if found else "Not detected. Install VLC or set path manually."),
+            text_color=ACCENT2 if found else DANGER)
+        self.app.toast("VLC: " + (found if found else "not found"))
 
     def _apply(self):
         self.app.apply_settings(self._collect())
